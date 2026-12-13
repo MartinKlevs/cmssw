@@ -46,7 +46,7 @@
 class MasslessBWeightHook : public Pythia8::UserHooks {
 public:
   MasslessBWeightHook(const edm::ParameterSet& iConfig);
-  ~MasslessBWeightHook() override {}
+  ~MasslessBWeightHook() override;
 
   // Tell Pythia we want to enhance trial emissions.
   bool canEnhanceEmission() override { return true; }
@@ -56,6 +56,19 @@ public:
 private:
   double mB;    // nominal b mass (e.g. 4.8 GeV)
   double mTgt; // target b mass (e.g. 2.7 GeV, half nominal)
+  double maxWeight; // cap on the enhancement weight (default 1000)
+
+  // Bookkeeping for the end-of-run report: emit at most the first 1000
+  // over-sampling warnings, count ALL occurrences (printed + suppressed),
+  // and report the largest observed weight, the capped weight fraction and
+  // the lost weight fraction in the destructor.
+  long nWarnings = 0;           // total over-sampling warnings (all counted)
+  long nWarningsPrinted = 0;    // warnings actually printed (max 1000)
+  long nWeights = 0;            // number of computed enhancement weights
+  long nCapped = 0;             // number of weights hitting the maxWeight cap
+  double maxWeightSeen = 0.0;   // largest raw weight seen
+  double sumWeight = 0.0;       // sum of raw (uncapped) weights
+  double sumWeightCapped = 0.0; // sum of weights after the maxWeight cap
 };
 
 REGISTER_USERHOOK(MasslessBWeightHook);

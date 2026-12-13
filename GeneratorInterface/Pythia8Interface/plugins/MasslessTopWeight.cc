@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <iostream>
 #include <string>
 #include "Pythia8/Logger.h"
 
@@ -23,6 +24,32 @@ MasslessTopWeightHook::MasslessTopWeightHook(const edm::ParameterSet& iConfig)
     : mT(iConfig.exists("topMass") ? iConfig.getParameter<double>("topMass") : 172.5),
       mTgt(iConfig.exists("topTarget") ? iConfig.getParameter<double>("topTarget") : 4.8),
       maxWeight(iConfig.exists("maxWeight") ? iConfig.getParameter<double>("maxWeight") : 1000.0) {}
+
+MasslessTopWeightHook::~MasslessTopWeightHook() {
+  // Report once at the end of the run: the largest weight seen, how many
+  // warnings were emitted (0 if none, 1000 if the cap was reached), the
+  // fraction of weights hitting the cap, and the fractional lost sum of
+  // weights due to the capping.
+  if (nWeights > 0 && sumWeight > 0.0) {
+    double fracCapped = double(nCapped) / double(nWeights);
+    double fracLost = (sumWeight - sumWeightCapped) / sumWeight;
+    std::cout << "MasslessTopWeightHook: largest enhancement weight seen = "
+              << maxWeightSeen << "; over-sampling warnings total = "
+              << nWarnings << " (of which " << nWarningsPrinted
+              << " printed, capped at 1000); fraction of weights capped "
+              << "at " << maxWeight << " = " << nCapped << " / " << nWeights
+              << " = " << fracCapped << "; fractional lost sum of weights "
+              << "due to capping = " << fracLost << " (sum raw = "
+              << sumWeight << ", sum capped = " << sumWeightCapped << ")"
+              << std::endl;
+  } else {
+    std::cout << "MasslessTopWeightHook: largest enhancement weight seen = "
+              << maxWeightSeen << "; over-sampling warnings total = "
+              << nWarnings << " (of which " << nWarningsPrinted
+              << " printed, capped at 1000); no enhancement weights "
+              << "computed (no capped fraction to report)." << std::endl;
+  }
+}
 
 double MasslessTopWeightHook::enhanceEmission(int /*beamKind*/,
                                               int iRad,
@@ -63,16 +90,39 @@ double MasslessTopWeightHook::enhanceEmission(int /*beamKind*/,
   // trial over-sampling is insufficient and the shower efficiency drops.
   // (Because mT is large this can happen often; raise
   // UncertaintyBands:overSampleFSR or lower topTarget / maxWeight.)
+  // Only the first 1000 warnings are printed, but every occurrence is
+  // counted (nWarnings) and the totals are reported at the end of the run
+  // (destructor).
+  maxWeightSeen = std::max(maxWeightSeen, weight);
   double overSampleFSR = settingsPtr->parm("UncertaintyBands:overSampleFSR");
   if (weight > overSampleFSR) {
-    loggerPtr->warningMsg("MasslessTopWeightHook::enhanceEmission",
-      "Calculated enhancement weight " + std::to_string(weight) +
-      " exceeds the oversampling factor of " + std::to_string(overSampleFSR) +
-      " for this emission. Consider increasing either "
-      "UncertaintyBands:overSampleFSR or the target mass.");
+    // Count every over-sampling occurrence, printed or suppressed.
+    ++nWarnings;
+    if (nWarningsPrinted < 1000) {
+      ++nWarningsPrinted;
+      loggerPtr->warningMsg("MasslessTopWeightHook::enhanceEmission",
+        "Calculated enhancement weight " + std::to_string(weight) +
+        " exceeds the oversampling factor of " + std::to_string(overSampleFSR) +
+        " for this emission. Consider increasing either "
+        "UncertaintyBands:overSampleFSR or the target mass.");
+      if (nWarningsPrinted == 1000)
+        loggerPtr->warningMsg("MasslessTopWeightHook::enhanceEmission",
+          "Reached the limit of 1000 over-sampling warnings; suppressing "
+          "further messages (totals will be reported at the end).");
+    }
   }
+
+  // Track how many weights were computed, how many hit the cap, and the
+  // sums of raw vs capped weights, so the capped fraction and the lost
+  // weight fraction can be reported at the end of the run (destructor).
+  ++nWeights;
+  double cappedWeight = std::min(weight, maxWeight);
+  if (weight > maxWeight)
+    ++nCapped;
+  sumWeight += weight;
+  sumWeightCapped += cappedWeight;
 
   // Cap at maxWeight (default 1000, the b hook's numerical-spike guard) to
   // avoid numerical spikes in the deep collinear limit.
-  return std::min(weight, maxWeight);
+  return cappedWeight;
 }
